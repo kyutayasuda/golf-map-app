@@ -1,0 +1,18 @@
+# Dependencies & build output
+node_modules/
+.expo/
+dist/
+web-build/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Secrets
+.env
+.env*.local
