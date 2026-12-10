@@ -10,6 +10,7 @@ export default function HistoryScreen() {
 
   return (
     <FlatList
+      contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.list}
       data={rounds}
       keyExtractor={(r) => String(r.id)}

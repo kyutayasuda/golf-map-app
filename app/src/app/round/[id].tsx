@@ -52,7 +52,7 @@ export default function ScorecardScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: '#f4f5f7' }}>
       <Stack.Screen options={{ title: 'Scorecard' }} />
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: editHole ? 240 : 24 }}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingBottom: editHole ? 240 : 24 }}>
         {/* Summary */}
         <View style={styles.card}>
           <Text style={styles.course}>{course.name}</Text>

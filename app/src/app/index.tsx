@@ -25,6 +25,7 @@ export default function CourseList() {
 
   return (
     <FlatList
+      contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.list}
       data={courses}
       keyExtractor={(x) => x.course.slug}
