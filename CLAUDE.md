@@ -21,7 +21,12 @@ instructions: [README.md](README.md).
   SQLite in `src/db/` (schema migrations by `PRAGMA user_version` in `db.ts`; append, never edit).
   Scoring maths in `src/scoring/score.ts` (unit-tested). GIR is computed, not stored. Unfinished rounds
   older than 16 h aren't resumed.
-- **Next: phase 3 bag setup**, then phase 4 shot tracking, phase 5 club stats and dispersion.
+- Done: **phase 3, bag setup** (not yet tried on a device). `/bag` ("Bag" on the course list):
+  switch clubs on/off, reorder with arrows, sort by loft; `/bag/edit` adds/edits/deletes with quick-add
+  presets. New installs get a default 14-club bag (migration 2). Club logic in `src/bag/clubs.ts`
+  (unit-tested), queries in `src/db/clubs.ts`. DB writes call `changed()` from `src/db/changes.ts`.
+- **Next: phase 4, shot tracking**, then phase 5 club stats and dispersion. In phase 4, stop
+  `deleteClub` from deleting clubs that have shots (offer switching off instead).
 - Not yet checked on a real device: the hole camera zoom (`altitude: span * 1.6` in
   `app/src/app/course/[slug].tsx`) is a guess and may need tuning.
 
@@ -44,7 +49,7 @@ Data © OpenStreetMap contributors (ODbL). The app must show this credit.
 
 ## Commands (run in `app/`)
 - `npx expo start` (use `--tunnel` if the phone can't connect)
-- `npm test`: geo and scoring unit tests (`node --test`, no Jest)
+- `npm test`: geo, scoring and club unit tests (`node --test`, no Jest)
 - `npm run typecheck` and `npx expo-doctor`
 - `npx expo export --platform ios --output-dir <tmp>`: checks the iOS bundle compiles without a phone
 

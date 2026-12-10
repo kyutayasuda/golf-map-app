@@ -1,8 +1,9 @@
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
+import { CLUB_PRESETS, DEFAULT_BAG } from '../bag/clubs';
 
 // Each entry upgrades the schema by one version (tracked in PRAGMA user_version).
 // Never edit a migration that has shipped; append a new one instead.
-const MIGRATIONS: string[] = [
+const MIGRATIONS: (string | ((db: SQLiteDatabase) => void))[] = [
   // 1: rounds and per-hole scores (phase 2)
   `
   CREATE TABLE rounds (
@@ -24,6 +25,24 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (round_id, hole_number)
   );
   `,
+
+  // 2: the bag (phase 3), seeded with a typical 14-club set
+  (db) => {
+    db.execSync(`
+      CREATE TABLE clubs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,          -- driver | wood | hybrid | iron | wedge | putter
+        loft REAL,                   -- degrees, optional
+        active INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER NOT NULL
+      );
+    `);
+    DEFAULT_BAG.forEach((name, i) => {
+      const p = CLUB_PRESETS.find((c) => c.name === name)!;
+      db.runSync('INSERT INTO clubs (name, type, loft, active, sort_order) VALUES (?, ?, ?, 1, ?)', p.name, p.type, p.loft, i);
+    });
+  },
 ];
 
 let db: SQLiteDatabase | null = null;
@@ -36,7 +55,9 @@ export function getDb(): SQLiteDatabase {
   const from = row?.user_version ?? 0;
   for (let v = from; v < MIGRATIONS.length; v++) {
     db.withTransactionSync(() => {
-      db!.execSync(MIGRATIONS[v]);
+      const m = MIGRATIONS[v];
+      if (typeof m === 'string') db!.execSync(m);
+      else m(db!);
       db!.execSync(`PRAGMA user_version = ${v + 1}`);
     });
   }

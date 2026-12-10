@@ -1,5 +1,6 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo } from 'react';
 import { normalise, type Fairway, type HoleScore } from '../scoring/score';
+import { changed, useDbVersion } from './changes';
 import { getDb } from './db';
 
 export interface Round {
@@ -32,20 +33,6 @@ const toRound = (r: RoundRow): Round => ({
 const toScore = (r: ScoreRow): HoleScore => ({
   holeNumber: r.hole_number, strokes: r.strokes, putts: r.putts, penalties: r.penalties, fairway: r.fairway,
 });
-
-// --- change notification: every write bumps the version so mounted screens re-query ---
-
-let version = 0;
-const listeners = new Set<() => void>();
-function changed() {
-  version++;
-  listeners.forEach((l) => l());
-}
-function subscribe(l: () => void) {
-  listeners.add(l);
-  return () => listeners.delete(l);
-}
-const useDbVersion = () => useSyncExternalStore(subscribe, () => version);
 
 // --- queries ---
 
