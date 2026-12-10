@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  countsForStats, derivedStrokes, detectLie, greenLanding, median, rechain, shotMetrics, suggestClub, typicalDistanceM,
+  alongLineM, countsForStats, defaultTarget, derivedStrokes, detectLie, greenLanding, median, pointAlongLine, rechain, shotMetrics,
+  suggestClub, typicalDistanceM,
   type Lie, type Shot,
 } from './shots.ts';
 
@@ -43,7 +44,8 @@ test('shot metrics: distance and offline (right is +)', () => {
 
 const mk = (seq: number, start: P, extra: Partial<Shot> = {}): Shot => ({
   id: seq, roundId: 1, holeNumber: 1, seq, clubId: 1, start, startAccuracyM: 4, startLie: 'fairway',
-  end: null, endAccuracyM: null, endLie: null, target: at(350), result: 'normal', createdAt: 0, ...extra,
+  startLieManual: false, startSlope: null, startSideSlope: null, startSource: 'gps',
+  end: null, endAccuracyM: null, endLie: null, endSource: null, target: at(350), targetSource: 'green', intendedShape: null, shape: null, result: 'normal', createdAt: 0, ...extra,
 });
 const lieAt = (p: P): Lie => detectLie(p, features);
 
@@ -71,11 +73,21 @@ test('rechain: OB/lost have no end; last shot keeps its "on the green" end', () 
   assert.equal(out[2].endLie, 'green');
 });
 
+test('rechain: end lie and source follow the next shot start (incl. a lie picked by hand)', () => {
+  const out = rechain([mk(1, at(0)), mk(2, at(120, 30), { startLie: 'deep_rough', startLieManual: true, startSource: 'test' })], lieAt);
+  assert.equal(out[0].endLie, 'deep_rough');
+  assert.equal(out[0].endSource, 'test');
+});
+
 test('countsForStats', () => {
   assert.ok(countsForStats(mk(1, at(0), { end: at(200) })));
   assert.ok(!countsForStats(mk(1, at(0))));
   assert.ok(!countsForStats(mk(1, at(0), { end: at(200), result: 'penalty' })));
   assert.ok(!countsForStats(mk(1, at(345), { end: at(350), startLie: 'green' })));
+  // test positions and the tee fallback never count
+  assert.ok(!countsForStats(mk(1, at(0), { end: at(200), startSource: 'test', endSource: 'gps' })));
+  assert.ok(!countsForStats(mk(1, at(0), { end: at(200), endSource: 'tee' })));
+  assert.ok(countsForStats(mk(1, at(0), { end: at(200), endSource: 'edited' })));
 });
 
 test('derived strokes', () => {
@@ -122,4 +134,52 @@ test('greenLanding: own position if on the green, otherwise green centre', () =>
   assert.deepEqual(greenLanding(at(355), at(350), sq(350, 12)), at(355));
   assert.deepEqual(greenLanding(at(300), at(350), sq(350, 12)), at(350));
   assert.deepEqual(greenLanding(at(360), at(350), null), at(360)); // 10 m, no outline → within 15 m
+});
+
+// Dogleg right: 250 m north, then 150 m east to the green.
+const dogleg: P[] = [at(0), at(250), at(250, 150)];
+
+test('alongLineM / pointAlongLine', () => {
+  near(alongLineM(dogleg, at(100, 5)), 100, 0.5);
+  near(alongLineM(dogleg, at(255, 50)), 300, 0.5);
+  const p = pointAlongLine(dogleg, 300);
+  near(p[0], at(250, 50)[0], 1e-6);
+  near(p[1], at(250, 50)[1], 1e-6);
+  assert.deepEqual(pointAlongLine(dogleg, 9999), dogleg[2]);
+});
+
+test('defaultTarget: green when in reach, otherwise down the centreline at the club distance', () => {
+  const green = at(250, 150);
+  // Driver (215 m) from the tee: the green (~292 m) is out of reach → aim 215 m down the fairway.
+  const t = defaultTarget(at(0), dogleg, green, 215);
+  near(t[0], at(215)[0], 2e-5);
+  near(t[1], at(0)[1], 2e-5);
+  // From the corner, a 150 m club reaches the green.
+  assert.deepEqual(defaultTarget(at(250), dogleg, green, 150), green);
+  // Unknown club distance or no centreline → green.
+  assert.deepEqual(defaultTarget(at(0), dogleg, green, null), green);
+  assert.deepEqual(defaultTarget(at(0), [at(0)], green, 215), green);
+});
+
+test('rechain: a finish marked on the map is kept (water drop, marked OB)', () => {
+  const water = at(300, -40);
+  const out = rechain(
+    [
+      mk(1, at(0), { result: 'penalty', end: water, endSource: 'edited', endLie: 'water' }),
+      mk(2, at(290, -20)), // dropped here
+      mk(3, at(100), { result: 'ob', end: at(120, 80), endSource: 'edited' }),
+      mk(4, at(100)),
+    ],
+    lieAt,
+  );
+  assert.deepEqual(out[0].end, water);
+  assert.equal(out[0].endLie, 'water');
+  assert.deepEqual(out[1].end, at(100));
+  assert.deepEqual(out[2].end, at(120, 80));
+  assert.equal(out[2].endLie, 'rough');
+});
+
+test('rechain: an OB shot never keeps an automatic finish', () => {
+  const out = rechain([mk(1, at(0), { result: 'ob', end: at(200), endSource: 'gps' })], lieAt);
+  assert.equal(out[0].end, null);
 });

@@ -68,6 +68,30 @@ const MIGRATIONS: (string | ((db: SQLiteDatabase) => void))[] = [
   CREATE INDEX shots_round_hole ON shots(round_id, hole_number, seq);
   CREATE INDEX shots_club ON shots(club_id);
   `,
+
+  // 4: where each shot point came from (gps | test | tee | edited | estimated), so analysis can skip
+  // test shots. Shots recorded before this have no record; ones without GPS accuracy can only have
+  // come from a test position or the tee fallback, so they're marked 'test'.
+  `
+  ALTER TABLE shots ADD COLUMN start_source TEXT NOT NULL DEFAULT 'gps';
+  ALTER TABLE shots ADD COLUMN end_source TEXT;
+  UPDATE shots SET start_source = 'test' WHERE start_accuracy_m IS NULL;
+  UPDATE shots SET end_source = CASE WHEN end_accuracy_m IS NULL THEN 'test' ELSE 'gps' END WHERE end_lat IS NOT NULL;
+  `,
+
+  // 5: lie picked by hand (surface incl. deep rough, slopes), shot shape, and how the aim was set.
+  `
+  ALTER TABLE shots ADD COLUMN start_lie_manual INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE shots ADD COLUMN start_slope TEXT;       -- level | uphill | downhill | NULL (not recorded)
+  ALTER TABLE shots ADD COLUMN start_side_slope TEXT;  -- level | ball_above | ball_below | NULL
+  ALTER TABLE shots ADD COLUMN shape TEXT;             -- hook | draw | straight | fade | slice | NULL
+  ALTER TABLE shots ADD COLUMN target_source TEXT NOT NULL DEFAULT 'green';  -- green | fairway | tapped | edited
+  `,
+
+  // 6: the shape the golfer planned to hit (compare with shape, what actually happened)
+  `
+  ALTER TABLE shots ADD COLUMN intended_shape TEXT;    -- hook | draw | straight | fade | slice | NULL
+  `,
 ];
 
 let db: SQLiteDatabase | null = null;

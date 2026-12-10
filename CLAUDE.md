@@ -34,8 +34,19 @@ instructions: [README.md](README.md).
   adds a penalty stroke. Distance/offline are computed, not stored. Clubs with shots can't be deleted.
   `src/shots/shots.ts` imports `../geo/geo.ts` with the extension (needed for `node --test`;
   tsconfig has `allowImportingTsExtensions`).
-- **Next: phase 5, club stats** (distance table, dispersion plot, filters). `react-native-svg` is in
-  Expo Go; check with `npx expo install` before adding it.
+- Done: **data collection for analysis** (migrations 4–6, not yet tried on a device). Per shot, five
+  things the golfer can set in the club picker: lie (+ slope), planned shape (`intended_shape`), aim
+  on the map, actual shape, and where it finished on the map. A finish marked by hand
+  (`end_source = 'edited'`) is kept by `rechain` even when the next shot starts elsewhere (water drop,
+  OB); otherwise a shot ends where the next starts. Each shot also records: where each point came from (`start_source`/`end_source`: gps | test | tee | edited |
+  estimated; test/tee are excluded from stats and club suggestions), a lie picked by hand (surface incl.
+  deep rough, slope up/down, ball above/below feet), the ball flight (hook/draw/straight/fade/slice), and
+  how the aim was set (`target_source`: green | fairway | tapped | edited). When the green is out of
+  reach, the default aim is the centreline point at the club's expected distance (`defaultTarget`).
+  Phase 5 should read `listShotFacts()` (`src/db/stats.ts`) and filter with `analysable()`
+  (`src/stats/shotData.ts`): flat per-shot facts with distance, offline and long/short already worked out.
+- **Next: phase 5, club stats screens** (distance table, dispersion plot, filters) on top of the
+  facts. `react-native-svg` is in Expo Go; ask before adding it.
 - Not yet checked on a real device: the hole camera zoom (`altitude: span * 1.6` in
   `app/src/app/course/[slug].tsx`) is a guess and may need tuning.
 
@@ -58,7 +69,7 @@ Data © OpenStreetMap contributors (ODbL). The app must show this credit.
 
 ## Commands (run in `app/`)
 - `npx expo start` (use `--tunnel` if the phone can't connect)
-- `npm test`: geo, scoring, club and shot unit tests (`node --test`, no Jest)
+- `npm test`: unit tests for geo, scoring, clubs, shots and the stats dataset (`node --test`, no Jest)
 - `npm run typecheck` and `npx expo-doctor`
 - `npx expo export --platform ios --output-dir <tmp>`: checks the iOS bundle compiles without a phone
 

@@ -27,7 +27,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "test": "node --no-warnings --test src/geo/geo.test.ts src/scoring/score.test.ts src/bag/clubs.test.ts src/shots/shots.test.ts",
+    "test": "node --no-warnings --test src/geo/geo.test.ts src/scoring/score.test.ts src/bag/clubs.test.ts src/shots/shots.test.ts src/stats/shotData.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "private": true

@@ -1,6 +1,9 @@
 import { useMemo } from 'react';
 import type { LatLon } from '../course/types';
-import { countsForStats, derivedStrokes, rechain, shotMetrics, type Lie, type Shot, type ShotResult } from '../shots/shots';
+import {
+  countsForStats, derivedStrokes, rechain, shotMetrics,
+  type Lie, type PointSource, type Shot, type ShotResult, type ShotShape, type SideSlope, type StartLie, type TargetSource, type UpDown,
+} from '../shots/shots';
 import { changed, useDbVersion } from './changes';
 import { getDb } from './db';
 import { getScores, saveScore } from './rounds';
@@ -18,12 +21,20 @@ interface ShotRow {
   start_lon: number;
   start_accuracy_m: number | null;
   start_lie: Lie;
+  start_lie_manual: number;
+  start_slope: UpDown | null;
+  start_side_slope: SideSlope | null;
+  start_source: PointSource;
   end_lat: number | null;
   end_lon: number | null;
   end_accuracy_m: number | null;
   end_lie: Lie | null;
+  end_source: PointSource | null;
   target_lat: number;
   target_lon: number;
+  target_source: TargetSource;
+  intended_shape: ShotShape | null;
+  shape: ShotShape | null;
   result: ShotResult;
   created_at: number;
 }
@@ -37,10 +48,18 @@ const toShot = (r: ShotRow): Shot => ({
   start: [r.start_lat, r.start_lon],
   startAccuracyM: r.start_accuracy_m,
   startLie: r.start_lie,
+  startLieManual: r.start_lie_manual === 1,
+  startSlope: r.start_slope,
+  startSideSlope: r.start_side_slope,
+  startSource: r.start_source,
   end: r.end_lat !== null && r.end_lon !== null ? [r.end_lat, r.end_lon] : null,
   endAccuracyM: r.end_accuracy_m,
   endLie: r.end_lie,
+  endSource: r.end_source,
   target: [r.target_lat, r.target_lon],
+  targetSource: r.target_source,
+  intendedShape: r.intended_shape,
+  shape: r.shape,
   result: r.result,
   createdAt: r.created_at,
 });
@@ -86,8 +105,8 @@ function rechainHole(roundId: number, holeNumber: number, lieAt: LieAt) {
   const fixed = rechain(listHoleShots(roundId, holeNumber), lieAt);
   for (const s of fixed) {
     db.runSync(
-      'UPDATE shots SET seq = ?, end_lat = ?, end_lon = ?, end_accuracy_m = ?, end_lie = ? WHERE id = ?',
-      s.seq, s.end?.[0] ?? null, s.end?.[1] ?? null, s.endAccuracyM, s.endLie, s.id,
+      'UPDATE shots SET seq = ?, end_lat = ?, end_lon = ?, end_accuracy_m = ?, end_lie = ?, end_source = ? WHERE id = ?',
+      s.seq, s.end?.[0] ?? null, s.end?.[1] ?? null, s.endAccuracyM, s.endLie, s.endSource, s.id,
     );
   }
 }
@@ -123,7 +142,14 @@ export interface NewShot {
   clubId: number | null;
   start: LatLon;
   startAccuracyM: number | null;
+  startSource: PointSource;
+  /** Lie as picked; omit to detect it from the map. */
+  startLie?: StartLie;
+  /** True when the surface was changed from the detected one. */
+  startLieManual?: boolean;
   target: LatLon;
+  targetSource: TargetSource;
+  intendedShape?: ShotShape | null;
 }
 
 /** Record a shot at the end of the hole's chain; the previous shot's end becomes this start. */
@@ -135,10 +161,12 @@ export function addShot(s: NewShot, lieAt: LieAt) {
     )?.m ?? 0) + 1;
     db.runSync(
       `INSERT INTO shots (round_id, hole_number, seq, club_id, start_lat, start_lon, start_accuracy_m, start_lie,
-                          target_lat, target_lon, result, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'normal', ?)`,
-      s.roundId, s.holeNumber, seq, s.clubId, s.start[0], s.start[1], s.startAccuracyM, lieAt(s.start),
-      s.target[0], s.target[1], Date.now(),
+                          start_lie_manual, start_slope, start_side_slope, start_source,
+                          target_lat, target_lon, target_source, intended_shape, result, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'normal', ?)`,
+      s.roundId, s.holeNumber, seq, s.clubId, s.start[0], s.start[1], s.startAccuracyM,
+      s.startLie?.surface ?? lieAt(s.start), s.startLieManual ? 1 : 0, s.startLie?.slope ?? null, s.startLie?.sideSlope ?? null,
+      s.startSource, s.target[0], s.target[1], s.targetSource, s.intendedShape ?? null, Date.now(),
     );
     // The previous shot now ends here (replacing any "On the green" end it had).
     rechainHole(s.roundId, s.holeNumber, lieAt);
@@ -148,12 +176,12 @@ export function addShot(s: NewShot, lieAt: LieAt) {
 }
 
 /** "On the green": the last shot on the hole ends at `end` (on the green). */
-export function endHoleOnGreen(roundId: number, holeNumber: number, end: LatLon, accuracyM: number | null) {
+export function endHoleOnGreen(roundId: number, holeNumber: number, end: LatLon, accuracyM: number | null, source: PointSource) {
   getDb().runSync(
-    `UPDATE shots SET end_lat = ?, end_lon = ?, end_accuracy_m = ?, end_lie = 'green'
+    `UPDATE shots SET end_lat = ?, end_lon = ?, end_accuracy_m = ?, end_lie = 'green', end_source = ?
      WHERE round_id = ? AND hole_number = ? AND seq = (SELECT MAX(seq) FROM shots WHERE round_id = ? AND hole_number = ?)
        AND result NOT IN ('ob', 'lost')`,
-    end[0], end[1], accuracyM, roundId, holeNumber, roundId, holeNumber,
+    end[0], end[1], accuracyM, source, roundId, holeNumber, roundId, holeNumber,
   );
   changed();
 }
@@ -162,8 +190,14 @@ export interface ShotPatch {
   clubId?: number | null;
   result?: ShotResult;
   start?: LatLon;
-  /** Only meaningful for the last shot on a hole (other ends follow the next shot's start). */
+  /** Where the shot finished, marked by hand: kept even if the next shot starts elsewhere. */
   end?: LatLon;
+  /** Lie picked by hand for the shot's start. */
+  lie?: StartLie;
+  shape?: ShotShape | null;
+  intendedShape?: ShotShape | null;
+  /** Aim point dragged after the shot. */
+  target?: LatLon;
 }
 
 export function updateShot(id: number, patch: ShotPatch, lieAt: LieAt) {
@@ -174,15 +208,26 @@ export function updateShot(id: number, patch: ShotPatch, lieAt: LieAt) {
   db.withTransactionSync(() => {
     if (patch.clubId !== undefined) db.runSync('UPDATE shots SET club_id = ? WHERE id = ?', patch.clubId, id);
     if (patch.result !== undefined) db.runSync('UPDATE shots SET result = ? WHERE id = ?', patch.result, id);
+    if (patch.shape !== undefined) db.runSync('UPDATE shots SET shape = ? WHERE id = ?', patch.shape, id);
+    if (patch.intendedShape !== undefined) db.runSync('UPDATE shots SET intended_shape = ? WHERE id = ?', patch.intendedShape, id);
+    if (patch.lie) {
+      db.runSync(
+        'UPDATE shots SET start_lie = ?, start_lie_manual = 1, start_slope = ?, start_side_slope = ? WHERE id = ?',
+        patch.lie.surface, patch.lie.slope, patch.lie.sideSlope, id,
+      );
+    }
+    if (patch.target) {
+      db.runSync("UPDATE shots SET target_lat = ?, target_lon = ?, target_source = 'edited' WHERE id = ?", patch.target[0], patch.target[1], id);
+    }
     if (patch.start) {
       db.runSync(
-        'UPDATE shots SET start_lat = ?, start_lon = ?, start_accuracy_m = NULL, start_lie = ? WHERE id = ?',
+        "UPDATE shots SET start_lat = ?, start_lon = ?, start_accuracy_m = NULL, start_lie = ?, start_lie_manual = 0, start_source = 'edited' WHERE id = ?",
         patch.start[0], patch.start[1], lieAt(patch.start), id,
       );
     }
     if (patch.end) {
       db.runSync(
-        'UPDATE shots SET end_lat = ?, end_lon = ?, end_accuracy_m = NULL, end_lie = ? WHERE id = ?',
+        "UPDATE shots SET end_lat = ?, end_lon = ?, end_accuracy_m = NULL, end_lie = ?, end_source = 'edited' WHERE id = ?",
         patch.end[0], patch.end[1], lieAt(patch.end), id,
       );
     }

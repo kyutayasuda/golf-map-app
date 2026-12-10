@@ -17,7 +17,11 @@ import { ShotList } from '../../components/ShotList';
 import { shortClubName } from '../../bag/clubs';
 import { useClubs, type Club } from '../../db/clubs';
 import { addShot, deleteShot, endHoleOnGreen, updateShot, useClubDistanceHistory, useHoleShots } from '../../db/shots';
-import { derivedStrokes, detectLie, greenLanding, shotMetrics, suggestClub, type Shot } from '../../shots/shots';
+import {
+  defaultTarget, derivedStrokes, detectLie, expectedDistanceM, greenLanding, shotMetrics, suggestClub, TARGET_SOURCE_LABEL,
+  type Shot, type ShotShape, type StartLie, type TargetSource,
+} from '../../shots/shots';
+import { LiePicker, ShapePicker } from '../../components/LieShapePickers';
 
 const ON_COURSE_RADIUS_M = 2000; // further than this from the green → you're not playing this hole
 const NEARBY_TEE_M = 25;
@@ -61,6 +65,10 @@ export default function HoleScreen() {
   // One bottom panel at a time: score entry, the hole's shot list, or the club picker.
   const [panel, setPanel] = useState<'score' | 'shots' | 'club' | null>(null);
   const [reclubShot, setReclubShot] = useState<Shot | null>(null); // club picker is changing this shot's club
+  const [lieSel, setLieSel] = useState<StartLie | null>(null); // lie picked by hand for the next shot (null = detected)
+  const [plannedShape, setPlannedShape] = useState<ShotShape | null>(null); // shape planned for the next shot
+  // While set, the bottom panel is hidden and the next map tap sets the aim, or marks where a shot finished.
+  const [mapPick, setMapPick] = useState<null | { kind: 'aim' } | { kind: 'finish'; shotId: number; seq: number; back: 'club' | 'shots' }>(null);
   const [testPos, setTestPos] = useState<LatLon | null>(null); // long-press "teleport" for testing at home
   const [target, setTarget] = useState<LatLon | null>(null); // tap-to-measure point
 
@@ -114,15 +122,26 @@ export default function HoleScreen() {
     saveScore(ensureRoundId(), shots.length ? { ...sc, strokes: derivedStrokes(shots.length, sc.putts, sc.penalties) } : sc);
 
   // --- shot tracking ---
-  const aim = target ?? hole.greenCentre; // a tap-to-measure point doubles as the aim (e.g. a lay-up)
-  const toAim = distanceM(me, aim);
-  const suggested = suggestClub(toAim, activeClubs, history);
+  // Aim: a tap-to-measure point doubles as the aim (e.g. a lay-up). Otherwise the green when it's in
+  // reach of the club, or the point down the centreline at the club's expected distance.
+  const aimFor = (club: Club | null): { point: LatLon; source: TargetSource } => {
+    if (target) return { point: target, source: 'tapped' };
+    const p = defaultTarget(me, hole.centreline, hole.greenCentre, club ? expectedDistanceM(club, history) : null);
+    return { point: p, source: p === hole.greenCentre ? 'green' : 'fairway' };
+  };
+  const suggested = suggestClub(distanceM(me, target ?? hole.greenCentre), activeClubs, history);
+  const aimPreview = aimFor(suggested);
+  const toAim = distanceM(me, aimPreview.point);
+  const detectedHere = lieAt(me);
   const meAccuracy = source === 'gps' ? gps.accuracyM : null;
   const last = shots[shots.length - 1];
   const lastOpen = !!last && !last.end && last.result !== 'ob' && last.result !== 'lost';
 
   const openHit = () => {
     setReclubShot(null);
+    setLieSel(null);
+    setPlannedShape(null);
+    setMapPick(null);
     setPanel(panel === 'club' && !reclubShot ? null : 'club');
   };
   const onPickClub = (club: Club) => {
@@ -132,13 +151,30 @@ export default function HoleScreen() {
       setPanel('shots');
       return;
     }
-    addShot({ roundId: ensureRoundId(), holeNumber: hole.number, clubId: club.id, start: me, startAccuracyM: meAccuracy, target: aim }, lieAt);
+    const a = aimFor(club);
+    addShot(
+      {
+        roundId: ensureRoundId(),
+        holeNumber: hole.number,
+        clubId: club.id,
+        start: me,
+        startAccuracyM: meAccuracy,
+        startSource: source,
+        startLie: lieSel ?? undefined,
+        startLieManual: lieSel !== null && lieSel.surface !== detectedHere,
+        target: a.point,
+        targetSource: a.source,
+        intendedShape: plannedShape,
+      },
+      lieAt,
+    );
     setTarget(null);
     setPanel(null);
   };
   const onGreen = () => {
     if (!round) return;
-    endHoleOnGreen(round.id, hole.number, greenLanding(me, hole.greenCentre, hole.green), meAccuracy);
+    const landing = greenLanding(me, hole.greenCentre, hole.green);
+    endHoleOnGreen(round.id, hole.number, landing, meAccuracy, landing === me ? source : 'estimated');
     setPanel('score');
   };
   const dragTo = (e: MarkerDragStartEndEvent): LatLon => [e.nativeEvent.coordinate.latitude, e.nativeEvent.coordinate.longitude];
@@ -150,7 +186,15 @@ export default function HoleScreen() {
   const onPress = (e: MapPressEvent) => {
     if ((e.nativeEvent as { action?: string }).action === 'marker-press') return;
     const c = e.nativeEvent.coordinate;
-    setTarget([c.latitude, c.longitude]);
+    const p: LatLon = [c.latitude, c.longitude];
+    if (mapPick?.kind === 'finish') {
+      updateShot(mapPick.shotId, { end: p }, lieAt);
+      setPanel(mapPick.back);
+      setMapPick(null);
+      return;
+    }
+    setTarget(p);
+    if (mapPick) setMapPick(null);
   };
   const onLongPress = (e: LongPressEvent) => {
     const c = e.nativeEvent.coordinate;
@@ -232,15 +276,48 @@ export default function HoleScreen() {
             </Fragment>
           );
         })}
-        {last?.end && (
-          <Marker
-            coordinate={toLL(last.end)}
-            anchor={{ x: 0.5, y: 0.5 }}
-            draggable
-            onDragEnd={(e) => updateShot(last.id, { end: dragTo(e) }, lieAt)}
-          >
-            <View style={styles.ballDot} />
-          </Marker>
+        {/* Finish points that aren't simply the next shot's start: the last shot's, and ones marked by hand */}
+        {shots
+          .filter((s) => s.end && (s === last || s.endSource === 'edited'))
+          .map((s) => (
+            <Marker
+              key={`end${s.id}`}
+              coordinate={toLL(s.end!)}
+              anchor={{ x: 0.5, y: 0.5 }}
+              draggable
+              onDragEnd={(e) => updateShot(s.id, { end: dragTo(e) }, lieAt)}
+            >
+              <View style={[styles.ballDot, s.result !== 'normal' && { borderColor: '#ef5350' }]} />
+            </Marker>
+          ))}
+
+        {/* Where each shot was aimed (shown with the shot list; drag ⊕ to correct) */}
+        {panel === 'shots' &&
+          shots.map((s) => (
+            <Fragment key={`aim${s.id}`}>
+              <Polyline coordinates={[toLL(s.start), toLL(s.target)]} strokeColor="rgba(144,202,249,0.9)" strokeWidth={2} lineDashPattern={[4, 6]} />
+              <Marker coordinate={toLL(s.target)} anchor={{ x: 0.5, y: 0.5 }} draggable onDragEnd={(e) => updateShot(s.id, { target: dragTo(e) }, lieAt)}>
+                <Text style={styles.aimMark}>⊕</Text>
+              </Marker>
+            </Fragment>
+          ))}
+
+        {/* Aim preview while picking a club (when no spot has been tapped) */}
+        {panel === 'club' && !reclubShot && !target && (
+          <>
+            <Polyline coordinates={[toLL(me), toLL(aimPreview.point)]} strokeColor="rgba(144,202,249,0.9)" strokeWidth={2} lineDashPattern={[4, 6]} />
+            <Marker
+              coordinate={toLL(aimPreview.point)}
+              anchor={{ x: 0.5, y: 0.5 }}
+              draggable
+              onDragEnd={(e) => {
+                setTarget(dragTo(e));
+                setMapPick(null);
+              }}
+            >
+              <Text style={styles.aimMark}>⊕</Text>
+            </Marker>
+          </>
         )}
 
         {/* Tap-to-measure */}
@@ -329,7 +406,7 @@ export default function HoleScreen() {
             }
           />
         )}
-        {panel === 'shots' && (
+        {panel === 'shots' && !mapPick && (
           <ShotList
             shots={shots}
             clubs={clubById}
@@ -340,16 +417,43 @@ export default function HoleScreen() {
             }}
             onResult={(s, r) => updateShot(s.id, { result: r }, lieAt)}
             onDelete={(s) => deleteShot(s.id, lieAt)}
+            onLie={(s, lie) => updateShot(s.id, { lie }, lieAt)}
+            onShape={(s, shape) => updateShot(s.id, { shape }, lieAt)}
+            onPlan={(s, intendedShape) => updateShot(s.id, { intendedShape }, lieAt)}
+            onMarkEnd={(s) => setMapPick({ kind: 'finish', shotId: s.id, seq: s.seq, back: 'shots' })}
+            detectedLie={(s) => lieAt(s.start)}
           />
         )}
-        {panel === 'club' && (
+        {mapPick && (
+          <View style={styles.aimBanner}>
+            <Text style={styles.aimBannerText}>
+              {mapPick.kind === 'aim' ? "Tap where you're aiming (or drag the ⊕)" : `Tap where shot ${mapPick.seq} finished`}
+            </Text>
+            <Pressable
+              onPress={() => {
+                if (mapPick.kind === 'finish') setPanel(mapPick.back);
+                setMapPick(null);
+              }}
+              hitSlop={10}
+            >
+              <Text style={styles.cancelText}>Back</Text>
+            </Pressable>
+          </View>
+        )}
+        {panel === 'club' && !mapPick && (
           <ClubPicker
             title={reclubShot ? `Club for shot ${reclubShot.seq}` : `Shot ${shots.length + 1}: pick a club`}
             clubs={reclubShot ? allClubs.filter((c) => c.active || c.id === reclubShot.clubId) : activeClubs}
             suggestedId={reclubShot ? null : (suggested?.id ?? null)}
             selectedId={reclubShot?.clubId ?? null}
             toTargetM={reclubShot ? undefined : toAim}
-            lie={reclubShot ? undefined : lieAt(me)}
+            aimText={reclubShot ? undefined : TARGET_SOURCE_LABEL[aimPreview.source]}
+            onSetAim={reclubShot ? undefined : () => setMapPick({ kind: 'aim' })}
+            markLast={
+              !reclubShot && last
+                ? { label: `Mark where shot ${last.seq} finished`, onPress: () => setMapPick({ kind: 'finish', shotId: last.id, seq: last.seq, back: 'club' }) }
+                : undefined
+            }
             accuracyM={reclubShot ? undefined : meAccuracy}
             unit={unit}
             onPick={onPickClub}
@@ -358,7 +462,25 @@ export default function HoleScreen() {
               setReclubShot(null);
             }}
             onGreen={!reclubShot && lastOpen ? onGreen : undefined}
-          />
+          >
+            {!reclubShot && (
+              <>
+                {last && (
+                  <ShapePicker
+                    label={`SHOT ${last.seq}: HOW IT ACTUALLY FLEW`}
+                    value={last.shape}
+                    onChange={(shape) => updateShot(last.id, { shape }, lieAt)}
+                  />
+                )}
+                <ShapePicker label={`SHOT ${shots.length + 1}: PLANNED SHAPE`} value={plannedShape} onChange={setPlannedShape} />
+                <LiePicker
+                  value={lieSel ?? { surface: detectedHere, slope: null, sideSlope: null }}
+                  detected={detectedHere}
+                  onChange={setLieSel}
+                />
+              </>
+            )}
+          </ClubPicker>
         )}
         <View style={styles.navRow}>
           <Pressable style={styles.navBtn} onPress={() => goHole(holeIdx - 1)} hitSlop={6}>
@@ -424,6 +546,13 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   shotDotText: { fontSize: 11, fontWeight: '800', color: '#000' },
+  aimBanner: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', alignSelf: 'stretch',
+    backgroundColor: '#1565c0', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, marginTop: 6,
+  },
+  aimBannerText: { color: '#fff', fontSize: 15, fontWeight: '700', flex: 1 },
+  cancelText: { color: '#fff', fontSize: 15, fontWeight: '600', textDecorationLine: 'underline' },
+  aimMark: { color: '#90caf9', fontSize: 22, fontWeight: '700', textShadowColor: '#000', textShadowRadius: 3 },
   ballDot: { width: 14, height: 14, borderRadius: 7, backgroundColor: '#fff', borderWidth: 2, borderColor: '#2e7d32' },
   shotLabel: {
     color: '#fff', backgroundColor: 'rgba(0,0,0,0.65)', fontWeight: '700', fontSize: 12,
