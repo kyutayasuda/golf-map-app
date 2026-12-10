@@ -50,6 +50,18 @@ instructions: [README.md](README.md).
 - Not yet checked on a real device: the hole camera zoom (`altitude: span * 1.6` in
   `app/src/app/course/[slug].tsx`) is a guess and may need tuning.
 
+## Running on the phone without the laptop (EAS Update)
+- The app is published to Expo's servers with EAS Update (free plan) and opens in **Expo Go** from
+  anywhere: `exp://u.expo.dev/bf03d19b-1aa6-4099-9068-510dae6a7b9d?channel-name=main&runtime-version=exposdk:58.0.0`
+  (Expo project `@kyutayasuda/golf-map`, channel `main` → branch `main`). Confirmed working on the
+  user's iPhone on 2026-12-10.
+- Publish a new version: `npm run publish:ios` in `app/` (`eas update --branch main --platform ios
+  --environment production`). iOS only: `--platform all` fails because the project has no web support.
+- Keep `runtimeVersion: { policy: "sdkVersion" }` in app.json. Expo Go only loads updates whose runtime
+  is `exposdk:<sdk>`; the `appVersion` policy that `eas update:configure` writes breaks this. Bumping the
+  Expo SDK changes the runtime version, so the link above changes with it.
+- Publishing uploads the JS bundle to Expo; anyone with the link can load it. No personal data is in it.
+
 ## Courses
 Russell Vale, Calderwood Valley, The Ridge (Barden Ridge, Sutherland Shire), Massey Park (Concord).
 Pipeline: `python scripts/fetch_osm_courses.py`, then `python scripts/build_app_courses.py`, which
@@ -69,6 +81,7 @@ Data © OpenStreetMap contributors (ODbL). The app must show this credit.
 
 ## Commands (run in `app/`)
 - `npx expo start` (use `--tunnel` if the phone can't connect)
+- `npm run publish:ios`: publish the current code so Expo Go on the phone gets it (see above)
 - `npm test`: unit tests for geo, scoring, clubs, shots and the stats dataset (`node --test`, no Jest)
 - `npm run typecheck` and `npx expo-doctor`
 - `npx expo export --platform ios --output-dir <tmp>`: checks the iOS bundle compiles without a phone
