@@ -3,6 +3,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { availablePresets, CLUB_TYPES, parseLoft, type ClubSpec, type ClubType } from '../../bag/clubs';
 import { addClub, deleteClub, getClub, updateClub, useClubs } from '../../db/clubs';
+import { shotCountForClub } from '../../db/shots';
 
 /** Add a club (no id param) or edit one (?id=). */
 export default function EditClubScreen() {
@@ -37,6 +38,13 @@ export default function EditClubScreen() {
 
   const remove = () => {
     if (!existing) return;
+    const n = shotCountForClub(existing.id);
+    if (n > 0) {
+      return Alert.alert(
+        `${existing.name} has ${n} shot${n === 1 ? '' : 's'}`,
+        'Deleting it would lose those shots from your club stats. Switch it off in the bag instead to hide it from the club picker.',
+      );
+    }
     Alert.alert(`Delete ${existing.name}?`, 'To keep it but hide it from the club picker, switch it off instead.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => { deleteClub(existing.id); router.back(); } },

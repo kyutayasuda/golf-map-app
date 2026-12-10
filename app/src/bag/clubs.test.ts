@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { availablePresets, CLUB_PRESETS, DEFAULT_BAG, MAX_CLUBS, moveItem, parseLoft } from './clubs.ts';
+import { availablePresets, CLUB_PRESETS, DEFAULT_BAG, MAX_CLUBS, moveItem, parseLoft, shortClubName } from './clubs.ts';
 
 test('default bag: 14 clubs, all of them presets', () => {
   assert.equal(DEFAULT_BAG.length, MAX_CLUBS);
@@ -31,4 +31,13 @@ test('parseLoft', () => {
   assert.deepEqual(parseLoft('9°'), { ok: true, value: 9 });
   assert.deepEqual(parseLoft('abc'), { ok: false });
   assert.deepEqual(parseLoft('95'), { ok: false });
+});
+
+test('shortClubName', () => {
+  assert.equal(shortClubName('7 Iron'), '7i');
+  assert.equal(shortClubName('3 wood'), '3W');
+  assert.equal(shortClubName('4 Hybrid'), '4H');
+  assert.equal(shortClubName('Driver'), 'Dr');
+  assert.equal(shortClubName('SW'), 'SW');
+  assert.equal(shortClubName('Mini driver'), 'Mini');
 });

@@ -1,6 +1,6 @@
 # Golf map app
 
-See [PLAN.md](PLAN.md) for the full build plan. Done so far: phase 0 (setup), phase 1 (course and GPS), phase 2 (scorecard) and phase 3 (bag setup).
+See [PLAN.md](PLAN.md) for the full build plan. Done so far: phase 0 (setup), phase 1 (course and GPS), phase 2 (scorecard), phase 3 (bag setup) and phase 4 (shot tracking).
 
 ## Mobile app (`app/`): run it on your iPhone
 

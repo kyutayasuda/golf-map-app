@@ -8,6 +8,8 @@ import type { Hole } from '../../course/types';
 import { clearScore, deleteRound, finishRound, isInProgress, reopenRound, saveScore, useRound } from '../../db/rounds';
 import { fmtToPar, isGir, summarise, type HoleScore } from '../../scoring/score';
 import { fmtDate, SCORE_COLORS, scoreColor } from '../../scoring/format';
+import { useRoundShots } from '../../db/shots';
+import { derivedStrokes } from '../../shots/shots';
 
 export default function ScorecardScreen() {
   const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
@@ -18,6 +20,8 @@ export default function ScorecardScreen() {
   const [editing, setEditing] = useState<number | null>(null);
 
   const byNo = useMemo(() => new Map(scores.map((s) => [s.holeNumber, s])), [scores]);
+  const roundShots = useRoundShots(round?.id ?? null);
+  const shotCount = (hole: number) => roundShots.filter((s) => s.holeNumber === hole).length;
   const sum = useMemo(() => (course ? summarise(course.holes, scores) : null), [course, scores]);
 
   if (!round || !course || !sum) {
@@ -137,7 +141,11 @@ export default function ScorecardScreen() {
             holeNumber={editHole.number}
             par={editHole.par}
             score={byNo.get(editHole.number)}
-            onChange={(s) => saveScore(round.id, s)}
+            onChange={(s) => {
+              const n = shotCount(editHole.number);
+              saveScore(round.id, n ? { ...s, strokes: derivedStrokes(n, s.putts, s.penalties) } : s);
+            }}
+            strokesNote={shotCount(editHole.number) ? `From ${shotCount(editHole.number)} tracked shots + putts + penalties` : undefined}
             onClear={() => clearScore(round.id, editHole.number)}
           />
         </View>

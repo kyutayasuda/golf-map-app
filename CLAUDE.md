@@ -25,8 +25,17 @@ instructions: [README.md](README.md).
   switch clubs on/off, reorder with arrows, sort by loft; `/bag/edit` adds/edits/deletes with quick-add
   presets. New installs get a default 14-club bag (migration 2). Club logic in `src/bag/clubs.ts`
   (unit-tested), queries in `src/db/clubs.ts`. DB writes call `changed()` from `src/db/changes.ts`.
-- **Next: phase 4, shot tracking**, then phase 5 club stats and dispersion. In phase 4, stop
-  `deleteClub` from deleting clubs that have shots (offer switching off instead).
+- Done: **phase 4, shot tracking** (not yet tried on a device). Hole screen footer:
+  ‹ | Score | Shots | Hit | ›. Hit → `ClubPicker` (suggested club from own median after 3 shots,
+  else from loft; one tap saves). Start = GPS/test position, target = green centre or the
+  tap-to-measure point. Next Hit closes the previous shot (`rechain` in `src/shots/shots.ts`);
+  "On the green" ends the last one. Shot dots are draggable to fix positions. On holes with shots,
+  strokes = shots + putts + penalties (SCORE stepper is read-only); marking a shot penalty/OB/lost
+  adds a penalty stroke. Distance/offline are computed, not stored. Clubs with shots can't be deleted.
+  `src/shots/shots.ts` imports `../geo/geo.ts` with the extension (needed for `node --test`;
+  tsconfig has `allowImportingTsExtensions`).
+- **Next: phase 5, club stats** (distance table, dispersion plot, filters). `react-native-svg` is in
+  Expo Go; check with `npx expo install` before adding it.
 - Not yet checked on a real device: the hole camera zoom (`altitude: span * 1.6` in
   `app/src/app/course/[slug].tsx`) is a guess and may need tuning.
 
@@ -49,7 +58,7 @@ Data © OpenStreetMap contributors (ODbL). The app must show this credit.
 
 ## Commands (run in `app/`)
 - `npx expo start` (use `--tunnel` if the phone can't connect)
-- `npm test`: geo, scoring and club unit tests (`node --test`, no Jest)
+- `npm test`: geo, scoring, club and shot unit tests (`node --test`, no Jest)
 - `npm run typecheck` and `npx expo-doctor`
 - `npx expo export --platform ios --output-dir <tmp>`: checks the iOS bundle compiles without a phone
 

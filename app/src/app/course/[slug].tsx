@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker, Polygon, Polyline, type Camera, type MapPressEvent, type LongPressEvent } from 'react-native-maps';
+import MapView, { Marker, Polygon, Polyline, type Camera, type MapPressEvent, type LongPressEvent, type MarkerDragStartEndEvent } from 'react-native-maps';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -12,6 +12,12 @@ import { useUnit } from '../../settings';
 import { ScorePanel } from '../../components/ScorePanel';
 import { clearScore, getActiveRound, getScores, saveScore, startRound, useActiveRound, useRound } from '../../db/rounds';
 import { fmtToPar, summarise, type HoleScore } from '../../scoring/score';
+import { ClubPicker } from '../../components/ClubPicker';
+import { ShotList } from '../../components/ShotList';
+import { shortClubName } from '../../bag/clubs';
+import { useClubs, type Club } from '../../db/clubs';
+import { addShot, deleteShot, endHoleOnGreen, updateShot, useClubDistanceHistory, useHoleShots } from '../../db/shots';
+import { derivedStrokes, detectLie, greenLanding, shotMetrics, suggestClub, type Shot } from '../../shots/shots';
 
 const ON_COURSE_RADIUS_M = 2000; // further than this from the green → you're not playing this hole
 const NEARBY_TEE_M = 25;
@@ -52,11 +58,23 @@ export default function HoleScreen() {
     if (!course || !active) return 0;
     return Math.min(summarise(course.holes, getScores(active.id)).thru, course.holes.length - 1);
   });
-  const [scoreOpen, setScoreOpen] = useState(false);
+  // One bottom panel at a time: score entry, the hole's shot list, or the club picker.
+  const [panel, setPanel] = useState<'score' | 'shots' | 'club' | null>(null);
+  const [reclubShot, setReclubShot] = useState<Shot | null>(null); // club picker is changing this shot's club
   const [testPos, setTestPos] = useState<LatLon | null>(null); // long-press "teleport" for testing at home
   const [target, setTarget] = useState<LatLon | null>(null); // tap-to-measure point
 
   const hole = course?.holes[holeIdx];
+
+  const allClubs = useClubs();
+  const clubById = useMemo(() => new Map(allClubs.map((c) => [c.id, c])), [allClubs]);
+  const activeClubs = useMemo(() => allClubs.filter((c) => c.active), [allClubs]);
+  const history = useClubDistanceHistory();
+  const shots = useHoleShots(round?.id ?? null, hole?.number ?? 0);
+  const lieAt = useCallback(
+    (p: LatLon) => (course && hole ? detectLie(p, course.features, hole.green) : 'rough' as const),
+    [course, hole],
+  );
 
   useEffect(() => {
     if (hole) mapRef.current?.animateCamera(holeCamera(hole), { duration: 600 });
@@ -85,9 +103,45 @@ export default function HoleScreen() {
     );
   }
 
-  const goHole = (i: number) => setHoleIdx((i + course.holes.length) % course.holes.length);
+  const goHole = (i: number) => {
+    setHoleIdx((i + course.holes.length) % course.holes.length);
+    if (panel === 'club') setPanel(null);
+  };
   const holeScore = scores.find((x) => x.holeNumber === hole.number);
-  const onScore = (sc: HoleScore) => saveScore((round ?? startRound(course.slug)).id, sc);
+  const ensureRoundId = () => (round ?? startRound(course.slug)).id;
+  // With tracked shots, the total follows the shots; putts and penalties are still entered here.
+  const onScore = (sc: HoleScore) =>
+    saveScore(ensureRoundId(), shots.length ? { ...sc, strokes: derivedStrokes(shots.length, sc.putts, sc.penalties) } : sc);
+
+  // --- shot tracking ---
+  const aim = target ?? hole.greenCentre; // a tap-to-measure point doubles as the aim (e.g. a lay-up)
+  const toAim = distanceM(me, aim);
+  const suggested = suggestClub(toAim, activeClubs, history);
+  const meAccuracy = source === 'gps' ? gps.accuracyM : null;
+  const last = shots[shots.length - 1];
+  const lastOpen = !!last && !last.end && last.result !== 'ob' && last.result !== 'lost';
+
+  const openHit = () => {
+    setReclubShot(null);
+    setPanel(panel === 'club' && !reclubShot ? null : 'club');
+  };
+  const onPickClub = (club: Club) => {
+    if (reclubShot) {
+      updateShot(reclubShot.id, { clubId: club.id }, lieAt);
+      setReclubShot(null);
+      setPanel('shots');
+      return;
+    }
+    addShot({ roundId: ensureRoundId(), holeNumber: hole.number, clubId: club.id, start: me, startAccuracyM: meAccuracy, target: aim }, lieAt);
+    setTarget(null);
+    setPanel(null);
+  };
+  const onGreen = () => {
+    if (!round) return;
+    endHoleOnGreen(round.id, hole.number, greenLanding(me, hole.greenCentre, hole.green), meAccuracy);
+    setPanel('score');
+  };
+  const dragTo = (e: MarkerDragStartEndEvent): LatLon => [e.nativeEvent.coordinate.latitude, e.nativeEvent.coordinate.longitude];
   const openCard = () => {
     const id = round?.id;
     if (id !== undefined) router.push({ pathname: '/round/[id]', params: { id: String(id), from: 'hole' } });
@@ -147,6 +201,47 @@ export default function HoleScreen() {
             <View style={styles.flag} />
           </View>
         </Marker>
+
+        {/* Shots on this hole */}
+        {shots.map((s) => {
+          const m = shotMetrics(s);
+          const bad = s.result !== 'normal';
+          const club = s.clubId !== null ? clubById.get(s.clubId) : undefined;
+          return (
+            <Fragment key={`shot${s.id}`}>
+              {s.end && (
+                <Polyline coordinates={[toLL(s.start), toLL(s.end)]} strokeColor={bad ? '#ef5350' : '#ffffff'} strokeWidth={3} />
+              )}
+              {s.end && m && (
+                <Marker coordinate={toLL(midpoint(s.start, s.end))} anchor={{ x: 0.5, y: 0.5 }}>
+                  <Text style={styles.shotLabel}>
+                    {club ? shortClubName(club.name) : '?'} {fmt(m.distanceM, unit)}
+                  </Text>
+                </Marker>
+              )}
+              <Marker
+                coordinate={toLL(s.start)}
+                anchor={{ x: 0.5, y: 0.5 }}
+                draggable
+                onDragEnd={(e) => updateShot(s.id, { start: dragTo(e) }, lieAt)}
+              >
+                <View style={[styles.shotDot, bad && { backgroundColor: '#ef5350' }]}>
+                  <Text style={styles.shotDotText}>{s.seq}</Text>
+                </View>
+              </Marker>
+            </Fragment>
+          );
+        })}
+        {last?.end && (
+          <Marker
+            coordinate={toLL(last.end)}
+            anchor={{ x: 0.5, y: 0.5 }}
+            draggable
+            onDragEnd={(e) => updateShot(last.id, { end: dragTo(e) }, lieAt)}
+          >
+            <View style={styles.ballDot} />
+          </Marker>
+        )}
 
         {/* Tap-to-measure */}
         {target && (
@@ -220,29 +315,69 @@ export default function HoleScreen() {
             <Text style={styles.link}>Use real GPS</Text>
           </Pressable>
         )}
-        {scoreOpen && (
+        {panel === 'score' && (
           <ScorePanel
             holeNumber={hole.number}
             par={hole.par}
             score={holeScore}
             onChange={onScore}
             onClear={() => round && clearScore(round.id, hole.number)}
+            strokesNote={
+              shots.length
+                ? `From ${shots.length} shot${shots.length === 1 ? '' : 's'} + putts + penalties`
+                : undefined
+            }
+          />
+        )}
+        {panel === 'shots' && (
+          <ShotList
+            shots={shots}
+            clubs={clubById}
+            unit={unit}
+            onChangeClub={(s) => {
+              setReclubShot(s);
+              setPanel('club');
+            }}
+            onResult={(s, r) => updateShot(s.id, { result: r }, lieAt)}
+            onDelete={(s) => deleteShot(s.id, lieAt)}
+          />
+        )}
+        {panel === 'club' && (
+          <ClubPicker
+            title={reclubShot ? `Club for shot ${reclubShot.seq}` : `Shot ${shots.length + 1}: pick a club`}
+            clubs={reclubShot ? allClubs.filter((c) => c.active || c.id === reclubShot.clubId) : activeClubs}
+            suggestedId={reclubShot ? null : (suggested?.id ?? null)}
+            selectedId={reclubShot?.clubId ?? null}
+            toTargetM={reclubShot ? undefined : toAim}
+            lie={reclubShot ? undefined : lieAt(me)}
+            accuracyM={reclubShot ? undefined : meAccuracy}
+            unit={unit}
+            onPick={onPickClub}
+            onCancel={() => {
+              setPanel(reclubShot ? 'shots' : null);
+              setReclubShot(null);
+            }}
+            onGreen={!reclubShot && lastOpen ? onGreen : undefined}
           />
         )}
         <View style={styles.navRow}>
-          <Pressable style={styles.navBtn} onPress={() => goHole(holeIdx - 1)}>
-            <Text style={styles.navText}>‹ Prev</Text>
+          <Pressable style={styles.navBtn} onPress={() => goHole(holeIdx - 1)} hitSlop={6}>
+            <Text style={styles.navText}>‹</Text>
           </Pressable>
-          <Pressable style={[styles.scoreBtn, scoreOpen && styles.scoreBtnOn]} onPress={() => setScoreOpen((o) => !o)}>
-            <Text style={styles.scoreBtnText}>
-              {holeScore ? `Score ${holeScore.strokes}` : 'Score'} {scoreOpen ? '▾' : '▴'}
-            </Text>
+          <Pressable style={[styles.tabBtn, panel === 'score' && styles.tabBtnOn]} onPress={() => setPanel(panel === 'score' ? null : 'score')}>
+            <Text style={styles.tabText}>{holeScore ? `Score ${holeScore.strokes}` : 'Score'}</Text>
           </Pressable>
-          <Pressable style={styles.navBtn} onPress={() => goHole(holeIdx + 1)}>
-            <Text style={styles.navText}>Next ›</Text>
+          <Pressable style={[styles.tabBtn, panel === 'shots' && styles.tabBtnOn]} onPress={() => setPanel(panel === 'shots' ? null : 'shots')}>
+            <Text style={styles.tabText}>Shots{shots.length ? ` ${shots.length}` : ''}</Text>
+          </Pressable>
+          <Pressable style={[styles.hitBtn, panel === 'club' && !reclubShot && styles.hitBtnOn]} onPress={openHit}>
+            <Text style={styles.hitText}>Hit</Text>
+          </Pressable>
+          <Pressable style={styles.navBtn} onPress={() => goHole(holeIdx + 1)} hitSlop={6}>
+            <Text style={styles.navText}>›</Text>
           </Pressable>
         </View>
-        <Text style={styles.attrib}>Tap map to measure · {course.source}</Text>
+        <Text style={styles.attrib}>Tap map to measure or set your aim · {course.source}</Text>
       </View>
     </View>
   );
@@ -276,11 +411,24 @@ const styles = StyleSheet.create({
   status: { color: '#eee', fontSize: 13 },
   link: { color: '#90caf9', fontSize: 13, marginTop: 4, fontWeight: '600' },
   navRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', alignSelf: 'stretch', marginTop: 8 },
-  navBtn: { backgroundColor: 'rgba(255,255,255,0.9)', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 18 },
-  navText: { fontSize: 16, fontWeight: '600' },
-  scoreBtn: { backgroundColor: '#2e7d32', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 18 },
-  scoreBtnOn: { backgroundColor: '#1b5e20' },
-  scoreBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  navBtn: { backgroundColor: 'rgba(255,255,255,0.9)', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 14 },
+  navText: { fontSize: 20, fontWeight: '700', lineHeight: 22 },
+  tabBtn: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.6)', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12 },
+  tabBtnOn: { backgroundColor: 'rgba(255,255,255,0.25)' },
+  tabText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  hitBtn: { backgroundColor: '#2e7d32', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 22 },
+  hitBtnOn: { backgroundColor: '#1b5e20' },
+  hitText: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  shotDot: {
+    width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff', borderWidth: 2, borderColor: '#000',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  shotDotText: { fontSize: 11, fontWeight: '800', color: '#000' },
+  ballDot: { width: 14, height: 14, borderRadius: 7, backgroundColor: '#fff', borderWidth: 2, borderColor: '#2e7d32' },
+  shotLabel: {
+    color: '#fff', backgroundColor: 'rgba(0,0,0,0.65)', fontWeight: '700', fontSize: 12,
+    paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5, overflow: 'hidden',
+  },
   roundLine: { color: '#a5d6a7', fontSize: 13, fontWeight: '600', marginTop: 2 },
   attrib: { color: '#aaa', fontSize: 10, marginTop: 6 },
   meDot: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#2196f3', borderWidth: 3, borderColor: '#fff', ...shadow },

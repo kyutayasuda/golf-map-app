@@ -43,6 +43,31 @@ const MIGRATIONS: (string | ((db: SQLiteDatabase) => void))[] = [
       db.runSync('INSERT INTO clubs (name, type, loft, active, sort_order) VALUES (?, ?, ?, 1, ?)', p.name, p.type, p.loft, i);
     });
   },
+
+  // 3: shots (phase 4). Distance and offline are computed from the points, not stored.
+  `
+  CREATE TABLE shots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    round_id INTEGER NOT NULL REFERENCES rounds(id) ON DELETE CASCADE,
+    hole_number INTEGER NOT NULL,
+    seq INTEGER NOT NULL,          -- 1, 2, 3… in play order on the hole
+    club_id INTEGER REFERENCES clubs(id) ON DELETE SET NULL,
+    start_lat REAL NOT NULL,
+    start_lon REAL NOT NULL,
+    start_accuracy_m REAL,         -- NULL when not from GPS (test position / tee)
+    start_lie TEXT NOT NULL,       -- tee | fairway | rough | bunker | green | water
+    end_lat REAL,                  -- NULL while the shot is open, or for OB / lost
+    end_lon REAL,
+    end_accuracy_m REAL,
+    end_lie TEXT,
+    target_lat REAL NOT NULL,      -- where the golfer was aiming (green centre by default)
+    target_lon REAL NOT NULL,
+    result TEXT NOT NULL DEFAULT 'normal',  -- normal | penalty | ob | lost
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX shots_round_hole ON shots(round_id, hole_number, seq);
+  CREATE INDEX shots_club ON shots(club_id);
+  `,
 ];
 
 let db: SQLiteDatabase | null = null;

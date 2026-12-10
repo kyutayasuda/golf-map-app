@@ -75,3 +75,13 @@ export function parseLoft(text: string): { ok: true; value: number | null } | { 
   if (!Number.isFinite(n) || n < 0 || n > 90) return { ok: false };
   return { ok: true, value: Math.round(n * 10) / 10 };
 }
+
+/** Compact label for map and list use: "7 Iron" → "7i", "3 Wood" → "3W", "4 Hybrid" → "4H", "Driver" → "Dr". */
+export function shortClubName(name: string): string {
+  const n = name.trim();
+  const m = n.match(/^(\d+)\s*(iron|wood|hybrid)$/i);
+  if (m) return m[1] + { iron: 'i', wood: 'W', hybrid: 'H' }[m[2].toLowerCase() as 'iron' | 'wood' | 'hybrid'];
+  if (/^driver$/i.test(n)) return 'Dr';
+  if (/^putter$/i.test(n)) return 'Pt';
+  return n.length <= 4 ? n : n.slice(0, 4);
+}

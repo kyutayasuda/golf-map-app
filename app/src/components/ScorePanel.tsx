@@ -8,10 +8,12 @@ interface Props {
   onChange: (s: HoleScore) => void;
   onClear: () => void;
   theme?: 'dark' | 'light';
+  /** When set, the total comes from tracked shots: SCORE is read-only and this note explains it. */
+  strokesNote?: string;
 }
 
 /** Steppers for strokes / putts / penalties, plus fairway result on par 4s and 5s. */
-export function ScorePanel({ holeNumber, par, score, onChange, onClear, theme = 'dark' }: Props) {
+export function ScorePanel({ holeNumber, par, score, onChange, onClear, theme = 'dark', strokesNote }: Props) {
   const c = theme === 'dark' ? dark : light;
   // First touch on an unscored hole starts from par (or 4 when par is unknown): tapping − or + on
   // SCORE then just records par, which is the most likely score.
@@ -29,6 +31,7 @@ export function ScorePanel({ holeNumber, par, score, onChange, onClear, theme = 
           value={score ? String(score.strokes) : '–'}
           big
           c={c}
+          locked={!!strokesNote}
           onMinus={() => set({ strokes: score ? base.strokes - 1 : base.strokes })}
           onPlus={() => set({ strokes: score ? base.strokes + 1 : base.strokes })}        />
         <Stepper
@@ -46,6 +49,8 @@ export function ScorePanel({ holeNumber, par, score, onChange, onClear, theme = 
           onPlus={() => set({ penalties: base.penalties + 1 })}
         />
       </View>
+
+      {strokesNote && <Text style={[styles.note, { color: c.dim }]}>{strokesNote}</Text>}
 
       <View style={[styles.row, { marginTop: 10, alignItems: 'center' }]}>
         {showFairway ? (
@@ -70,7 +75,7 @@ export function ScorePanel({ holeNumber, par, score, onChange, onClear, theme = 
         )}
         <View style={{ alignItems: 'flex-end', minWidth: 64 }}>
           {gir !== null && <Text style={[styles.gir, { color: gir ? '#66bb6a' : c.dim }]}>{gir ? 'GIR ✓' : 'No GIR'}</Text>}
-          {score && (
+          {score && !strokesNote && (
             <Pressable onPress={onClear} hitSlop={8}>
               <Text style={[styles.clear, { color: c.dim }]}>Clear</Text>
             </Pressable>
@@ -83,16 +88,16 @@ export function ScorePanel({ holeNumber, par, score, onChange, onClear, theme = 
 
 type Colors = typeof dark;
 
-function Stepper(p: { label: string; value: string; big?: boolean; c: Colors; onMinus: () => void; onPlus: () => void }) {
+function Stepper(p: { label: string; value: string; big?: boolean; locked?: boolean; c: Colors; onMinus: () => void; onPlus: () => void }) {
   return (
     <View style={styles.stepper}>
       <Text style={[styles.label, { color: p.c.dim }]}>{p.label}</Text>
       <View style={styles.stepRow}>
-        <Pressable style={[styles.btn, { backgroundColor: p.c.btn }]} onPress={p.onMinus} hitSlop={4}>
+        <Pressable style={[styles.btn, { backgroundColor: p.c.btn }, p.locked && styles.hidden]} onPress={p.onMinus} disabled={p.locked} hitSlop={4}>
           <Text style={[styles.btnText, { color: p.c.btnText }]}>−</Text>
         </Pressable>
         <Text style={[styles.value, { color: p.c.text }, p.big && styles.valueBig]}>{p.value}</Text>
-        <Pressable style={[styles.btn, { backgroundColor: p.c.btn }]} onPress={p.onPlus} hitSlop={4}>
+        <Pressable style={[styles.btn, { backgroundColor: p.c.btn }, p.locked && styles.hidden]} onPress={p.onPlus} disabled={p.locked} hitSlop={4}>
           <Text style={[styles.btnText, { color: p.c.btnText }]}>+</Text>
         </Pressable>
       </View>
@@ -117,5 +122,7 @@ const styles = StyleSheet.create({
   segBtn: { flex: 1, borderWidth: 1, borderRadius: 8, paddingVertical: 7, alignItems: 'center' },
   segText: { fontSize: 13, fontWeight: '600' },
   gir: { fontSize: 13, fontWeight: '700' },
+  hidden: { opacity: 0 },
+  note: { fontSize: 12, textAlign: 'center', marginTop: 6 },
   clear: { fontSize: 12, marginTop: 4, textDecorationLine: 'underline' },
 });
