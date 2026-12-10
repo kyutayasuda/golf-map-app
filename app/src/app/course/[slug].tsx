@@ -9,6 +9,9 @@ import type { Hole, LatLon } from '../../course/types';
 import { bearingDeg, distanceM, fmt, greenDistances, midpoint } from '../../geo/geo';
 import { useGolferLocation } from '../../location/useGolferLocation';
 import { useUnit } from '../../settings';
+import { ScorePanel } from '../../components/ScorePanel';
+import { clearScore, getActiveRound, getScores, saveScore, startRound, useActiveRound, useRound } from '../../db/rounds';
+import { fmtToPar, summarise, type HoleScore } from '../../scoring/score';
 
 const ON_COURSE_RADIUS_M = 2000; // further than this from the green → you're not playing this hole
 const NEARBY_TEE_M = 25;
@@ -38,7 +41,18 @@ export default function HoleScreen() {
   const gps = useGolferLocation();
   const [unit, toggleUnit] = useUnit();
 
-  const [holeIdx, setHoleIdx] = useState(() => Math.max(0, Number(holeParam ?? 1) - 1));
+  const round = useActiveRound(course?.slug);
+  const { scores } = useRound(round?.id ?? null);
+  const sum = useMemo(() => (course && round ? summarise(course.holes, scores) : null), [course, round, scores]);
+
+  const [holeIdx, setHoleIdx] = useState(() => {
+    if (holeParam) return Math.max(0, Number(holeParam) - 1);
+    // Resuming a round: start on the first hole without a score.
+    const active = course && getActiveRound(course.slug);
+    if (!course || !active) return 0;
+    return Math.min(summarise(course.holes, getScores(active.id)).thru, course.holes.length - 1);
+  });
+  const [scoreOpen, setScoreOpen] = useState(false);
   const [testPos, setTestPos] = useState<LatLon | null>(null); // long-press "teleport" for testing at home
   const [target, setTarget] = useState<LatLon | null>(null); // tap-to-measure point
 
@@ -72,6 +86,12 @@ export default function HoleScreen() {
   }
 
   const goHole = (i: number) => setHoleIdx((i + course.holes.length) % course.holes.length);
+  const holeScore = scores.find((x) => x.holeNumber === hole.number);
+  const onScore = (sc: HoleScore) => saveScore((round ?? startRound(course.slug)).id, sc);
+  const openCard = () => {
+    const id = round?.id;
+    if (id !== undefined) router.push({ pathname: '/round/[id]', params: { id: String(id), from: 'hole' } });
+  };
 
   const onPress = (e: MapPressEvent) => {
     if ((e.nativeEvent as { action?: string }).action === 'marker-press') return;
@@ -161,6 +181,15 @@ export default function HoleScreen() {
             Par {hole.par ?? '?'} · {fmt(hole.lengthM, unit)} {unit}
             {hole.handicap ? ` · HCP ${hole.handicap}` : ''}
           </Text>
+          {sum && sum.holesPlayed > 0 && (
+            <Pressable onPress={openCard} hitSlop={8}>
+              <Text style={styles.roundLine}>
+                {sum.holesPlayed === course.holes.length
+                  ? `${sum.strokes} (${fmtToPar(sum.toPar)}) · Finish round ›`
+                  : `${fmtToPar(sum.toPar)} thru ${sum.thru || sum.holesPlayed} · Card ›`}
+              </Text>
+            </Pressable>
+          )}
         </View>
         <Pressable onPress={toggleUnit} hitSlop={12}>
           <Text style={styles.headerBtn}>{unit === 'm' ? 'Metres' : 'Yards'}</Text>
@@ -191,16 +220,29 @@ export default function HoleScreen() {
             <Text style={styles.link}>Use real GPS</Text>
           </Pressable>
         )}
+        {scoreOpen && (
+          <ScorePanel
+            holeNumber={hole.number}
+            par={hole.par}
+            score={holeScore}
+            onChange={onScore}
+            onClear={() => round && clearScore(round.id, hole.number)}
+          />
+        )}
         <View style={styles.navRow}>
           <Pressable style={styles.navBtn} onPress={() => goHole(holeIdx - 1)}>
             <Text style={styles.navText}>‹ Prev</Text>
           </Pressable>
-          <Text style={styles.hint}>Tap map to measure</Text>
+          <Pressable style={[styles.scoreBtn, scoreOpen && styles.scoreBtnOn]} onPress={() => setScoreOpen((o) => !o)}>
+            <Text style={styles.scoreBtnText}>
+              {holeScore ? `Score ${holeScore.strokes}` : 'Score'} {scoreOpen ? '▾' : '▴'}
+            </Text>
+          </Pressable>
           <Pressable style={styles.navBtn} onPress={() => goHole(holeIdx + 1)}>
             <Text style={styles.navText}>Next ›</Text>
           </Pressable>
         </View>
-        <Text style={styles.attrib}>{course.source}</Text>
+        <Text style={styles.attrib}>Tap map to measure · {course.source}</Text>
       </View>
     </View>
   );
@@ -236,7 +278,10 @@ const styles = StyleSheet.create({
   navRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', alignSelf: 'stretch', marginTop: 8 },
   navBtn: { backgroundColor: 'rgba(255,255,255,0.9)', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 18 },
   navText: { fontSize: 16, fontWeight: '600' },
-  hint: { color: '#ccc', fontSize: 12 },
+  scoreBtn: { backgroundColor: '#2e7d32', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 18 },
+  scoreBtnOn: { backgroundColor: '#1b5e20' },
+  scoreBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  roundLine: { color: '#a5d6a7', fontSize: 13, fontWeight: '600', marginTop: 2 },
   attrib: { color: '#aaa', fontSize: 10, marginTop: 6 },
   meDot: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#2196f3', borderWidth: 3, borderColor: '#fff', ...shadow },
   teeDot: { backgroundColor: '#9e9e9e' },

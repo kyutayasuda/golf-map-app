@@ -15,8 +15,13 @@ instructions: [README.md](README.md).
 ## Status (as of 2026-12-10)
 - Done: PLAN.md **phases 0–1**: course list, hole map oriented tee→green, live front/centre/back
   distances, tap-to-measure, long-press "test position", metres/yards toggle.
-- **Next: phase 2, the scorecard** (strokes, putts and penalties per hole; round summary; history in expo-sqlite).
-  After that: phase 3 bag setup, phase 4 shot tracking, phase 5 club stats and dispersion.
+- Done: **phase 2, the scorecard** (not yet tried on a device). Score/putts/penalties/fairway per hole
+  from a panel on the hole screen (`src/components/ScorePanel.tsx`); a round starts on the first score
+  entered. Scorecard + summary at `/round/[id]`, history at `/history` ("Rounds" on the course list).
+  SQLite in `src/db/` (schema migrations by `PRAGMA user_version` in `db.ts`; append, never edit).
+  Scoring maths in `src/scoring/score.ts` (unit-tested). GIR is computed, not stored. Unfinished rounds
+  older than 16 h aren't resumed.
+- **Next: phase 3 bag setup**, then phase 4 shot tracking, phase 5 club stats and dispersion.
 - Not yet checked on a real device: the hole camera zoom (`altitude: span * 1.6` in
   `app/src/app/course/[slug].tsx`) is a guess and may need tuning.
 
@@ -39,7 +44,7 @@ Data © OpenStreetMap contributors (ODbL). The app must show this credit.
 
 ## Commands (run in `app/`)
 - `npx expo start` (use `--tunnel` if the phone can't connect)
-- `npm test`: geo maths unit tests (`node --test`, no Jest)
+- `npm test`: geo and scoring unit tests (`node --test`, no Jest)
 - `npm run typecheck` and `npx expo-doctor`
 - `npx expo export --platform ios --output-dir <tmp>`: checks the iOS bundle compiles without a phone
 

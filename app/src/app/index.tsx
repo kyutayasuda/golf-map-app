@@ -5,10 +5,13 @@ import { COURSES, coursePar, courseLengthM } from '../course/courses';
 import { distanceM, fmt } from '../geo/geo';
 import { useGolferLocation } from '../location/useGolferLocation';
 import { useUnit } from '../settings';
+import { isInProgress, useRounds } from '../db/rounds';
+import { fmtToPar, summarise } from '../scoring/score';
 
 export default function CourseList() {
   const gps = useGolferLocation();
   const [unit] = useUnit();
+  const { rounds, scores } = useRounds();
 
   // Nearest course first once we know where the golfer is.
   const courses = useMemo(() => {
@@ -26,7 +29,10 @@ export default function CourseList() {
       data={courses}
       keyExtractor={(x) => x.course.slug}
       ListFooterComponent={<Text style={styles.footer}>Course data © OpenStreetMap contributors (ODbL)</Text>}
-      renderItem={({ item: { course, km } }) => (
+      renderItem={({ item: { course, km } }) => {
+        const live = rounds.find((r) => r.courseSlug === course.slug && isInProgress(r));
+        const liveSum = live ? summarise(course.holes, scores.get(live.id) ?? []) : null;
+        return (
         <Pressable
           style={({ pressed }) => [styles.card, pressed && { opacity: 0.6 }]}
           onPress={() => router.push({ pathname: '/course/[slug]', params: { slug: course.slug } })}
@@ -37,10 +43,16 @@ export default function CourseList() {
             <Text style={styles.meta}>
               {course.holes.length} holes · Par {coursePar(course)} · {fmt(courseLengthM(course), unit)} {unit}
             </Text>
+            {liveSum && (
+              <Text style={styles.live}>
+                Round in progress{liveSum.holesPlayed ? ` · ${fmtToPar(liveSum.toPar)} thru ${liveSum.thru || liveSum.holesPlayed}` : ''}
+              </Text>
+            )}
           </View>
           {km !== null && <Text style={styles.km}>{km < 10 ? km.toFixed(1) : Math.round(km)} km</Text>}
         </Pressable>
-      )}
+        );
+      }}
     />
   );
 }
@@ -61,6 +73,7 @@ const styles = StyleSheet.create({
   name: { fontSize: 17, fontWeight: '600' },
   sub: { fontSize: 14, color: '#666', marginTop: 2 },
   meta: { fontSize: 13, color: '#2e7d32', marginTop: 6 },
+  live: { fontSize: 13, color: '#fff', backgroundColor: '#2e7d32', alignSelf: 'flex-start', marginTop: 6, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: 'hidden', fontWeight: '600' },
   km: { fontSize: 15, color: '#444', marginLeft: 12 },
   footer: { textAlign: 'center', color: '#999', fontSize: 12, marginTop: 8 },
 });
